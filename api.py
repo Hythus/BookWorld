@@ -37,9 +37,26 @@ def verifier_token(credentials: HTTPAuthorizationCredentials | None = Depends(se
 
 @app.get("/health")
 def health():
-    """Vérifie si l'API et la base de données sont opérationnelles (route publique)."""
+    """Vérifie si l'API et la base de données répondent réellement (route publique)."""
     if not DB_PATH.exists():
-        return {"status": "error", "message": "Base de données introuvable"}
+        raise HTTPException(
+            status_code=503,
+            detail="Base de données introuvable. Lancez pipeline.py d'abord.",
+        )
+
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute("SELECT 1;").fetchone()
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=503,
+            detail="Base de données inaccessible.",
+        )
+    finally:
+        if conn is not None:
+            conn.close()
+
     return {"status": "ok", "message": "API opérationnelle"}
 
 

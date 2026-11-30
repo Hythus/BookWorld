@@ -33,13 +33,16 @@ BookWorld/
 └── rapport/
     ├── queries.sql                     # Requêtes SQL d'extraction filtrée et d'agrégation finale
     ├── schema bdd finale.png           # Capture du schéma relationnel de la base finale
-    └── diagramme db.jpeg               # Diagramme d'architecture / modélisation
+    ├── schema_initial.jpeg             # Schéma initial exploratoire (données brutes avant RGPD)
+    ├── Rapport_Final_BookWorld.docx    # Rapport final RNCP
+    ├── Presentation_BookWorld.pptx     # Présentation de soutenance RNCP
+    └── graphiques/                     # Graphiques générés depuis le notebook
 ```
 
 | Fichier / Dossier | Rôle |
 | :--- | :--- |
 | `pipeline.py` | Orchestre toute la chaîne d'extraction, de nettoyage/typage RGPD, de création de `database/bookworld.db` (via `schema_final.sql`) et de calcul de `sales_by_country`. |
-| `api.py` | Expose les données de `sales_by_country` via FastAPI (`GET /health` public, `GET /sales-by-country` protégé par Bearer Token). |
+| `api.py` | Expose les données de `sales_by_country` via FastAPI (`GET /health` public, `GET /sales-by-country` et `GET /average-basket-by-country` protégés par Bearer Token). |
 | `schema_final.sql` | Définit les 5 tables finales (`books`, `countries`, `exchange_rates`, `sales`, `sales_by_country`) avec leurs clés primaires et étrangères. |
 | `rapport/queries.sql` | Regroupe les versions finales commentées des requêtes SQL utilisées (extraction filtrée `EUR`/`GBP` et agrégation `sales_by_country`). |
 | `database/bookworld.db` | Base SQLite finale exploitable par l'API et les outils BI, conforme RGPD. |
@@ -137,7 +140,7 @@ uv run python pipeline.py
 ```
 
 ### Étapes réalisées par `pipeline.py`
-1. **Lecture des sources locales** : chargement du CSV des ventes (`Sources/base_de_donneees_bookworld.csv`, renommé sans accent pour éviter les écarts d'encodage Unicode macOS/Windows) et extraction SQL filtrée des pays en `EUR` ou `GBP` depuis `Sources/bookworld_reference.db`.
+1. **Lecture des sources locales** : vérification de présence et chargement du CSV des ventes (`Sources/base_de_donneees_bookworld.csv`, renommé sans accent pour éviter les écarts d'encodage Unicode macOS/Windows) et extraction SQL filtrée des pays en `EUR` ou `GBP` depuis `Sources/bookworld_reference.db`.
 2. **Scraping web (`books.toscrape.com`)** : collecte des 20 livres de la page 1 (`titre`, `categorie`, `prix_ttc`) avec `timeout=10` et gestion des erreurs réseau (le montant HT et la TVA sont ensuite recalculés à partir des taux de TVA par pays).
 3. **Taux de change historiques (API Frankfurter)** : récupération des taux `GBP → EUR` sur la plage `min..max` des dates de commandes (en une seule requête HTTP par lot), report du dernier jour ouvré pour les week-ends/fériés, puis filtrage sur les 127 dates exactes de commandes.
 4. **Enrichissement TVA (API VATEstimator)** : détection des pays présents dans les ventes mais absents du référentiel (`NL`) et ajout automatique dans `countries`.
@@ -145,7 +148,7 @@ uv run python pipeline.py
    - typage explicite (`DATE` pour les dates, `float` pour les prix/taux, `int` pour les quantités),
    - normalisation des titres de livres (`strip()` + `lower()`),
    - **suppression des colonnes nominatives** `customer_first_name` et `customer_last_name` (principe de minimisation des données — **Article 5.1.c du RGPD**).
-6. **Création de la base finale & agrégation** : application de `schema_final.sql` dans `database/bookworld.db` (clés primaires et étrangères activées), insertion des données propres, puis calcul et sauvegarde de la table agrégée `sales_by_country` (CA TTC en GBP/EUR, TVA en EUR, CA HT en EUR et panier moyen TTC en EUR `average_basket_eur`).
+6. **Contrôles, création de la base finale & agrégation** : vérification de la cohérence des référentiels (`country_code`, `book_name`, `order_date`) avant écriture, application de `schema_final.sql` dans `database/bookworld.db` (clés primaires/étrangères activées et interception de `sqlite3.IntegrityError`), insertion des données propres, puis calcul de `sales_by_country` (CA TTC en GBP/EUR, TVA en EUR, CA HT en EUR et panier moyen TTC en EUR `average_basket_eur`).
 
 ---
 
@@ -164,7 +167,7 @@ Ouvrir la documentation interactive **Swagger UI** dans le navigateur :
 
 | Méthode | Route | Auth | Codes HTTP | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/health` | Publique | `200` | Indique si l'API et `database/bookworld.db` sont opérationnelles |
+| `GET` | `/health` | Publique | `200`, `503` | Teste l'API et la connexion SQLite (`SELECT 1`) sur `database/bookworld.db` |
 | `GET` | `/sales-by-country` | Bearer Token | `200`, `401`, `500` | Retourne les ventes agrégées de tous les pays |
 | `GET` | `/sales-by-country?country_code=FR` | Bearer Token | `200`, `401`, `404`, `500` | Filtre les ventes agrégées sur un code pays donné |
 | `GET` | `/average-basket-by-country` | Bearer Token | `200`, `401`, `500` | Retourne le panier moyen TTC en EUR par pays (tri décroissant) |

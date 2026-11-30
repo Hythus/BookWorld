@@ -15,7 +15,13 @@ SCHEMA_PATH = BASE_DIR / "schema_final.sql"
 
 def charger_ventes_et_pays():
     """Charge le CSV des ventes et extrait les pays en EUR ou GBP depuis SQLite."""
-    df_bookworld = pd.read_csv(CSV_PATH)
+    if not CSV_PATH.exists():
+        print(f"Erreur : fichier CSV introuvable ({CSV_PATH}).")
+        return None, None
+
+    if not REF_DB_PATH.exists():
+        print(f"Erreur : base SQLite de référence introuvable ({REF_DB_PATH}).")
+        return None, None
 
     query_countries = """
     SELECT
@@ -29,8 +35,13 @@ def charger_ventes_et_pays():
     WHERE currency_code IN ('EUR', 'GBP');
     """
 
-    with sqlite3.connect(REF_DB_PATH) as conn:
-        df_countries = pd.read_sql_query(query_countries, conn)
+    try:
+        df_bookworld = pd.read_csv(CSV_PATH)
+        with sqlite3.connect(REF_DB_PATH) as conn:
+            df_countries = pd.read_sql_query(query_countries, conn)
+    except (OSError, pd.errors.EmptyDataError, pd.errors.ParserError, sqlite3.Error) as e:
+        print(f"Erreur lors du chargement des sources locales : {e}")
+        return None, None
 
     print("Ventes chargées :", df_bookworld.shape)
     return df_bookworld, df_countries
@@ -221,12 +232,41 @@ def nettoyer_et_typer(df_bookworld, df_books, df_countries, df_exchange_rates):
     return df_bookworld, df_books, df_countries, df_exchange_rates
 
 
+def verifier_coherence_referentiels(df_bookworld, df_books, df_countries, df_exchange_rates):
+    """Vérifie avant insertion que chaque vente correspond bien aux tables de référence."""
+    pays_connus = set(df_countries["country_code"])
+    pays_manquants = sorted(set(df_bookworld["country_code"]) - pays_connus)
+    if pays_manquants:
+        print(f"Erreur d'intégrité : pays absents de countries : {pays_manquants}")
+        return False
+
+    livres_connus = set(df_books["titre"])
+    livres_manquants = sorted(set(df_bookworld["book_name"]) - livres_connus)
+    if livres_manquants:
+        print(f"Erreur d'intégrité : livres absents de books : {livres_manquants}")
+        return False
+
+    dates_connues = set(df_exchange_rates["rate_date"])
+    dates_manquantes = sorted(set(df_bookworld["order_date"]) - dates_connues)
+    if dates_manquantes:
+        print(f"Erreur d'intégrité : dates absentes de exchange_rates : {dates_manquantes}")
+        return False
+
+    return True
+
+
 def creer_base_finale(df_bookworld, df_books, df_countries, df_exchange_rates):
     """Crée les tables avec schema_final.sql (PK/FK) et y insère les données."""
+    if not SCHEMA_PATH.exists():
+        print(f"Erreur : script de schéma SQL introuvable ({SCHEMA_PATH}).")
+        return False
+
     DB_FINALE.parent.mkdir(exist_ok=True)
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
 
-    with sqlite3.connect(DB_FINALE) as conn:
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_FINALE)
         # Supprimer les anciennes tables dans l'ordre inverse des clés étrangères
         conn.execute("PRAGMA foreign_keys = OFF;")
         for table in ("sales_by_country", "sales", "exchange_rates", "countries", "books"):
@@ -241,8 +281,23 @@ def creer_base_finale(df_bookworld, df_books, df_countries, df_exchange_rates):
         df_countries.to_sql("countries", conn, if_exists="append", index=False)
         df_exchange_rates.to_sql("exchange_rates", conn, if_exists="append", index=False)
         df_bookworld.to_sql("sales", conn, if_exists="append", index=False)
+        conn.commit()
+    except (sqlite3.IntegrityError, pd.errors.DatabaseError) as e:
+        if conn is not None:
+            conn.rollback()
+        print(f"Erreur d'intégrité SQLite lors de l'insertion : {e}")
+        return False
+    except sqlite3.Error as e:
+        if conn is not None:
+            conn.rollback()
+        print(f"Erreur SQLite lors de la création de la base finale : {e}")
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
 
     print(f"Base créée : {DB_FINALE}")
+    return True
 
 
 def creer_table_sales_by_country():
@@ -309,6 +364,10 @@ def creer_table_sales_by_country():
 def main():
     """Point d'entrée principal du pipeline BookWorld."""
     df_bookworld, df_countries = charger_ventes_et_pays()
+    if df_bookworld is None or df_countries is None:
+        print("Pipeline interrompu : sources locales manquantes ou illisibles.")
+        return
+
     urls_livres = scraper_urls_livres()
     df_books = scraper_details_livres(urls_livres)
     df_exchange_rates = recuperer_taux_change(df_bookworld)
@@ -321,7 +380,17 @@ def main():
     df_bookworld, df_books, df_countries, df_exchange_rates = nettoyer_et_typer(
         df_bookworld, df_books, df_countries, df_exchange_rates
     )
-    creer_base_finale(df_bookworld, df_books, df_countries, df_exchange_rates)
+
+    if not verifier_coherence_referentiels(
+        df_bookworld, df_books, df_countries, df_exchange_rates
+    ):
+        print("Pipeline interrompu : données de référence incomplètes avant insertion.")
+        return
+
+    if not creer_base_finale(df_bookworld, df_books, df_countries, df_exchange_rates):
+        print("Pipeline interrompu : échec lors de l'écriture dans la base finale.")
+        return
+
     df_sales_by_country = creer_table_sales_by_country()
 
     print("\nVentes agrégées par pays (sales_by_country) :")
