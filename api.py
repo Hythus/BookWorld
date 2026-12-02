@@ -60,39 +60,52 @@ def health():
     return {"status": "ok", "message": "API opérationnelle"}
 
 
-@app.get("/sales-by-country")
-def get_sales_by_country(
-    country_code: str | None = None,
-    _token=Depends(verifier_token),
-):
-    """Retourne les ventes agrégées par pays (route protégée par Bearer Token)."""
+def lire_donnees_pays(query_tous: str, query_filtre: str, country_code: str | None = None):
+    """Exécute une lecture SQLite sécurisée avec gestion d'erreur 503 et filtre 404."""
     if not DB_PATH.exists():
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="Base de données introuvable. Lancez pipeline.py d'abord.",
         )
 
-    with sqlite3.connect(DB_PATH) as conn:
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
         conn.row_factory = sqlite3.Row
 
         if country_code:
             code = country_code.strip().upper()
-            lignes = conn.execute(
-                "SELECT * FROM sales_by_country WHERE country_code = ?;",
-                (code,),
-            ).fetchall()
-
+            lignes = conn.execute(query_filtre, (code,)).fetchall()
             if not lignes:
                 raise HTTPException(
                     status_code=404,
                     detail=f"Pays '{code}' introuvable.",
                 )
         else:
-            lignes = conn.execute(
-                "SELECT * FROM sales_by_country ORDER BY total_revenue_eur DESC;"
-            ).fetchall()
+            lignes = conn.execute(query_tous).fetchall()
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=503,
+            detail="Erreur lors de la lecture de la base de données.",
+        )
+    finally:
+        if conn is not None:
+            conn.close()
 
     return [dict(ligne) for ligne in lignes]
+
+
+@app.get("/sales-by-country")
+def get_sales_by_country(
+    country_code: str | None = None,
+    _token=Depends(verifier_token),
+):
+    """Retourne les ventes agrégées par pays (route protégée par Bearer Token)."""
+    return lire_donnees_pays(
+        query_tous="SELECT * FROM sales_by_country ORDER BY total_revenue_eur DESC;",
+        query_filtre="SELECT * FROM sales_by_country WHERE country_code = ?;",
+        country_code=country_code,
+    )
 
 
 @app.get("/average-basket-by-country")
@@ -101,48 +114,26 @@ def get_average_basket_by_country(
     _token=Depends(verifier_token),
 ):
     """Retourne le panier moyen TTC en EUR par pays (route protégée par Bearer Token)."""
-    if not DB_PATH.exists():
-        raise HTTPException(
-            status_code=500,
-            detail="Base de données introuvable. Lancez pipeline.py d'abord.",
-        )
-
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
-
-        if country_code:
-            code = country_code.strip().upper()
-            lignes = conn.execute(
-                """
-                SELECT
-                    country_code,
-                    country_name,
-                    total_orders,
-                    total_revenue_eur,
-                    average_basket_eur
-                FROM sales_by_country
-                WHERE country_code = ?;
-                """,
-                (code,),
-            ).fetchall()
-
-            if not lignes:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Pays '{code}' introuvable.",
-                )
-        else:
-            lignes = conn.execute(
-                """
-                SELECT
-                    country_code,
-                    country_name,
-                    total_orders,
-                    total_revenue_eur,
-                    average_basket_eur
-                FROM sales_by_country
-                ORDER BY average_basket_eur DESC;
-                """
-            ).fetchall()
-
-    return [dict(ligne) for ligne in lignes]
+    return lire_donnees_pays(
+        query_tous="""
+            SELECT
+                country_code,
+                country_name,
+                total_orders,
+                total_revenue_eur,
+                average_basket_eur
+            FROM sales_by_country
+            ORDER BY average_basket_eur DESC;
+        """,
+        query_filtre="""
+            SELECT
+                country_code,
+                country_name,
+                total_orders,
+                total_revenue_eur,
+                average_basket_eur
+            FROM sales_by_country
+            WHERE country_code = ?;
+        """,
+        country_code=country_code,
+    )

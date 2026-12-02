@@ -102,7 +102,7 @@ cd BookWorld
 
 ### A. Token API (`API_TOKEN`) pour interroger l'API
 
-L'endpoint `GET /sales-by-country` est protégé par un **Bearer Token** transmis dans l'en-tête HTTP `Authorization` et comparé côté serveur à la variable d'environnement `API_TOKEN` (chargée depuis `.env`).
+Les endpoints `GET /sales-by-country` et `GET /average-basket-by-country` sont protégés par un **Bearer Token** transmis dans l'en-tête HTTP `Authorization` et comparé côté serveur à la variable d'environnement `API_TOKEN` (chargée depuis `.env`).
 
 1. **Récupérer le token** :
    - **En environnement partagé / évaluation** : demander le token actif à l'administrateur du projet (par messagerie interne ou canal sécurisé).
@@ -168,10 +168,10 @@ Ouvrir la documentation interactive **Swagger UI** dans le navigateur :
 | Méthode | Route | Auth | Codes HTTP | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Publique | `200`, `503` | Teste l'API et la connexion SQLite (`SELECT 1`) sur `database/bookworld.db` |
-| `GET` | `/sales-by-country` | Bearer Token | `200`, `401`, `500` | Retourne les ventes agrégées de tous les pays |
-| `GET` | `/sales-by-country?country_code=FR` | Bearer Token | `200`, `401`, `404`, `500` | Filtre les ventes agrégées sur un code pays donné |
-| `GET` | `/average-basket-by-country` | Bearer Token | `200`, `401`, `500` | Retourne le panier moyen TTC en EUR par pays (tri décroissant) |
-| `GET` | `/average-basket-by-country?country_code=FR` | Bearer Token | `200`, `401`, `404`, `500` | Filtre le panier moyen sur un code pays donné |
+| `GET` | `/sales-by-country` | Bearer Token | `200`, `401`, `500`, `503` | Retourne les ventes agrégées de tous les pays |
+| `GET` | `/sales-by-country?country_code=FR` | Bearer Token | `200`, `401`, `404`, `500`, `503` | Filtre les ventes agrégées sur un code pays donné |
+| `GET` | `/average-basket-by-country` | Bearer Token | `200`, `401`, `500`, `503` | Retourne le panier moyen TTC en EUR par pays (tri décroissant) |
+| `GET` | `/average-basket-by-country?country_code=FR` | Bearer Token | `200`, `401`, `404`, `500`, `503` | Filtre le panier moyen sur un code pays donné |
 
 ### Tester l'API
 
