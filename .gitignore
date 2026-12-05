@@ -11,3 +11,5 @@ build/
 .env
 .DS_Store
 Thumbs.db
+~$*
+rapport/Script_Soutenance_BookWorld.docx
